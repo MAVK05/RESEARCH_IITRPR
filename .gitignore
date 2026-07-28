@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Video / image / outputs
+*.mp4
+*.png
+*.csv
+*.json
+
+# Virtual environment
+venv/
+env/
+.eeg_env/
+
+# Research output folders
+research_outputs/
+spike_frames/
+
+# OS files
+.DS_Store

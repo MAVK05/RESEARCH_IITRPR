@@ -371,6 +371,13 @@ def classify_expression(baseline_blobs, current_blobs):
         return "neutral", best_score, scores, False
 
 
+def build_emotion_summary(previous_label, current_label, intensity):
+    """Return a compact summary for the live overlay and console output."""
+    if previous_label == current_label:
+        return f"emotion: {current_label} | intensity {intensity:.2f}"
+    return f"change: {previous_label} -> {current_label} | intensity {intensity:.2f}"
+
+
 def compare_two_images(path1, path2, out_path="image_comparison.png",
                         use_face_detection=True, grid_threshold=15.0, split_metric="mean"):
     """
@@ -443,12 +450,15 @@ def compare_two_images(path1, path2, out_path="image_comparison.png",
     else:
         emotion_text = f"expression classified as '{emotion_label}' (confidence score {emotion_score:.2f})"
 
+    emotion_summary = build_emotion_summary("baseline", emotion_label, emotion_score)
     ranked_emotions = sorted(all_emotion_scores.items(), key=lambda kv: kv[1], reverse=True)
     ranked_str = ", ".join(f"{e}: {s:.2f}" for e, s in ranked_emotions)
 
-    vis1 = draw_overlay(face1, grid, blobs_before, frame_change, is_spike=False)
+    vis1 = draw_overlay(face1, grid, blobs_before, frame_change, is_spike=False,
+                         emotion_summary=build_emotion_summary("baseline", "baseline", 0.0))
     vis2 = draw_overlay(face2, grid, blobs_after, frame_change, is_spike=True,
-                         description=f"{emotion_label}: {description}")
+                         description=f"{emotion_label}: {description}",
+                         emotion_summary=emotion_summary)
 
     combined = np.hstack([vis1, vis2])
     cv2.imwrite(out_path, combined)
@@ -456,6 +466,7 @@ def compare_two_images(path1, path2, out_path="image_comparison.png",
     print(f"Overall change score: {frame_change:.1f}")
     print(description)
     print(f"Emotion (image1 = baseline -> image2): {emotion_text}")
+    print(f"Emotion summary: {emotion_summary}")
     print(f"All emotion scores: {ranked_str}")
     plot_emotion_scores(all_emotion_scores, title=f"Emotion Breakdown: {path1} -> {path2}")
     print(f"Saved side-by-side comparison to {out_path}")
@@ -469,7 +480,7 @@ def compare_two_images(path1, path2, out_path="image_comparison.png",
 # 5. Visualization helpers (work without a display / over SSH)
 # ----------------------------------------------------------------------
 def draw_overlay(face_gray, grid, blobs, frame_change, is_spike=False, description="",
-                  emotion_label=None, upscale=4):
+                  emotion_label=None, emotion_summary=None, upscale=4):
     """
     Build an annotated, upscaled BGR frame showing:
       - the adaptive grid cells (green rectangles)
@@ -496,7 +507,11 @@ def draw_overlay(face_gray, grid, blobs, frame_change, is_spike=False, descripti
     cv2.putText(vis, f"change score: {frame_change:.1f}", (5, 18),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1)
 
-    if emotion_label is not None:
+    if emotion_summary is not None:
+        color = (0, 200, 0) if "neutral" in emotion_summary else (0, 165, 255)
+        cv2.putText(vis, emotion_summary[:80], (5, 38),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+    elif emotion_label is not None:
         color = (0, 200, 0) if emotion_label == "neutral" else (0, 165, 255)
         cv2.putText(vis, f"emotion: {emotion_label}", (5, 38),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
@@ -543,6 +558,7 @@ def run_pipeline(source, max_frames=300, show_video=False,
     confirmed_label = "neutral"   # smoothed/confirmed label, only changes after label persists
     pending_label = None
     pending_count = 0
+    emotion_summary = "emotion: neutral | intensity 0.00"
     LABEL_CONFIRM_FRAMES = 5      # how many consecutive frames a new label must hold to "count"
     frame_idx = 0
 
@@ -621,13 +637,22 @@ def run_pipeline(source, max_frames=300, show_video=False,
                         pending_count = 1
 
                     if pending_count >= LABEL_CONFIRM_FRAMES and pending_label != confirmed_label:
-                        print(f"[frame {frame_idx}] EMOTION CHANGE: {confirmed_label} -> {pending_label} "
-                              f"(score {raw_score:.2f})")
+                        previous_label = confirmed_label
                         confirmed_label = pending_label
+                        emotion_intensity = max(raw_score, float(frame_change))
+                        emotion_summary = build_emotion_summary(previous_label, confirmed_label,
+                                                                 emotion_intensity)
+                        print(f"[frame {frame_idx}] EMOTION CHANGE: {previous_label} -> {confirmed_label} "
+                              f"(intensity {emotion_intensity:.2f})")
+                    elif baseline_zone_blobs is not None:
+                        emotion_intensity = max(raw_score, float(frame_change))
+                        emotion_summary = build_emotion_summary(confirmed_label, confirmed_label,
+                                                                 emotion_intensity)
 
                 vis = draw_overlay(face, grid, curr_blobs, frame_change,
                                     is_spike=is_spike, description=description,
-                                    emotion_label=confirmed_label)
+                                    emotion_label=confirmed_label,
+                                    emotion_summary=emotion_summary)
                 annotated_frames.append(vis)
 
                 if writer is None and save_video_path is not None:
